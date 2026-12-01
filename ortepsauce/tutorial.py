@@ -6,7 +6,8 @@ import customtkinter as ctk
 # (title, tab to show or None, text)
 PAGES = [
     ('Welcome to ORTEPSauce', 'Structure',
-     'Open a .cif, .res or .ins file with Ctrl+O (or the "Open structure…" button).\n\n'
+     'Open a .cif, .res or .ins file with Ctrl+O, the "Open structure…" button, or drag the file onto '
+     'the window.\n\n'
      '•  Left drag: rotate        •  Wheel: zoom        •  Right drag: pan\n'
      '•  Middle drag (or Alt + drag): spin in the screen plane\n'
      '•  Ctrl+Z / Ctrl+Y undo and redo every change.\n'
@@ -19,7 +20,8 @@ PAGES = [
      'whole molecule).\n'
      '2.  Press  L  → the selected atoms get labels. Press L again on labelled atoms to remove them.\n'
      '3.  L with nothing selected turns all labels on / off.\n'
-     '4.  Ctrl + drag a label to move it around. "Reset label positions" puts them back.\n\n'
+     '4.  Ctrl + drag a label to move it around. "Reset label positions" puts them back.\n'
+     '5.  Right click a label to change its text, e.g. C2 → Cα (Greek palette, or type \\alpha, \\beta …).\n\n'
      'In the Labels tab you set the font, size (type any number), bold / italic, color, halo, '
      'the element symbol in the atom color and the suffix of symmetry-generated atoms (Fe1*).'),
     ('Selecting, hiding and bonds', 'Structure',
@@ -28,7 +30,8 @@ PAGES = [
      'the selected molecules, hide or invert the selection.\n'
      '•  Right click an atom: hide that molecule or solvent, rotate around the atom.\n'
      '•  Ctrl+B: bond style (solid, dashed, dotted, thin…) from the first selected atom to the others.\n'
-     '•  C: centroid (Cg) of the selected atoms, e.g. for Cp rings.\n'
+     '•  C: centroid (Cg) of the selected atoms. "Detect Cp rings" adds one to every Cp / Cp* ring; '
+     'right click a centroid to hide it (its bonds stay) or delete it.\n'
      '•  H add (Structure tab): with hydrogens off, click an atom to show only its H atoms '
      '(e.g. a hydride or an N–H). Click again to hide them, Esc to stop.\n\n'
      'Disorder: Structure tab → Exclude atoms → By name…  Type the label ending of each part '
@@ -44,6 +47,10 @@ PAGES = [
      'extend a polymer one step at a time.\n'
      '•  Short contacts: adds the neighbouring molecules closer than the sum of the vdW radii (+ the '
      'value you type) and draws dashed lines with the distance.\n'
+     '•  Contact lines…: lines between the selected atoms (or to neighbours) closer than vdW sum + x or '
+     'a distance you type – sticks, dashed or dotted, any colour, with distances.\n'
+     '•  Voids: "Calculate voids" gives the void volume of the cell (probe 1.2 Å) and shows it as a '
+     'surface. Exclude the solvent first to see the space it fills.\n'
      '•  Remove grown: back to the normal picture.'),
     ('Colors', 'Color',
      '1.  Pick a scheme under Preset and press "Apply preset".\n'

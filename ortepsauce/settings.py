@@ -53,6 +53,7 @@ class RenderSettings:
     sym_suffix: str = "*"
     hidden_labels: set = field(default_factory=set)   # display names hidden by the user
     label_offsets: dict = field(default_factory=dict)  # display name -> (dx, dy) screen Angstrom (Ctrl+drag)
+    custom_labels: dict = field(default_factory=dict)  # display name -> text shown instead (e.g. 'Cα')
     excluded: set = field(default_factory=set)         # asymmetric-unit labels not drawn
     hidden_keys: set = field(default_factory=set)      # single atoms hidden by right-click ('label|symop')
     shown_h: set = field(default_factory=set)          # H atoms shown although hydrogens are off ('H add')
@@ -62,6 +63,18 @@ class RenderSettings:
     extra_sites: list = field(default_factory=list)    # grown / contact atoms: (asym, op, (na, nb, nc))
     contact_tol: float = 0.0                            # contact if d < sum of vdW radii + this
     contact_labels: bool = True                         # distance label on contact lines
+    contact_mode: str = 'vdW'                           # 'vdW' (sum of radii + tol) or 'distance' (< contact_max)
+    contact_max: float = 3.5                            # Å, for contact_mode 'distance'
+    contact_h: bool = False                             # include H atoms in contacts
+    contact_style: str = 'Dashed'                       # look of contact lines: Solid (sticks) / Dashed / Dotted
+    contact_width: str = 'Thin'
+    contact_color: str = '#1f6fb4'
+    # --- voids (Mercury / PLATON style)
+    voids_on: bool = False
+    void_probe: float = 1.2
+    void_grid: float = 0.3
+    void_type: str = 'Contact surface'                  # or 'Solvent accessible'
+    void_color: str = '#f0b400'
     # --- wire (thin-line) parts of the molecule
     wire: set = field(default_factory=set)             # asymmetric-unit labels drawn as thin wires
     wire_radius: float = 0.025                         # Angstrom
@@ -71,6 +84,7 @@ class RenderSettings:
     deleted_bonds: set = field(default_factory=set)    # bond keys
     custom_bonds: dict = field(default_factory=dict)   # bond key -> {'style', 'width'}
     centroid_radius: float = 0.09                      # Angstrom
+    hidden_centroids: set = field(default_factory=set) # centroid names not drawn (their bonds still are)
     # --- animation
     grain: bool = True                                 # crand grain of Speckled etc. (off for GIF frames)
 

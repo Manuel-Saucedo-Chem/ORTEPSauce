@@ -100,6 +100,10 @@ def save_config(cfg):
             json.dump(cfg, fh, indent=1)
     except OSError:
         pass
+VOID_COLORS = {'Gold': '#f0b400', 'Orange': '#ff8c1a', 'Sky blue': '#4fa8e0', 'Light green': '#7cc96a',
+               'Pink': '#e57ab8', 'Grey': '#9a9a9a'}
+CONTACT_COLORS = {'Blue': '#1f6fb4', 'Red': '#d62728', 'Green': '#2ca02c', 'Orange': '#ff7f0e',
+                  'Purple': '#8e44ad', 'Black': '#202020', 'Grey': '#808080', 'Cyan': '#17a2b8'}
 LABEL_FONTS = ['DejaVu Sans', 'Arial', 'Helvetica', 'Times New Roman', 'Calibri', 'Cambria',
                'Courier New', 'Segoe UI']
 LABEL_COLORS = ['Black', 'Gray30', 'Gray50', 'White', 'Navy', 'MidnightBlue', 'Maroon', 'DarkGreen']
@@ -201,6 +205,7 @@ class OrtepApp(SettingsMixin, ctk.CTk):
                                         command=self.cancel_job)
         self.protocol('WM_DELETE_WINDOW', self.on_close)
         self.toaster = Toaster(self)
+        self._setup_drop()
         self._exclude_mode = False
         self._wire_mode = False
         self._hadd_mode = False
@@ -451,9 +456,12 @@ class OrtepApp(SettingsMixin, ctk.CTk):
     TAB_SPEC = {
         'Structure': dict(vars=['grow_var', 'h_var', 'cell_var', 'pack_var', 'wire_lab_var', 'tol_var', 'q_var',
                                 'qn_var', 'wire_r_var', 'cg_r_var', 'pr_a0', 'pr_a1', 'pr_b0', 'pr_b1',
-                                'pr_c0', 'pr_c1', 'pack_mode_var', 'ctol_var', 'clab_var'],
+                                'pr_c0', 'pr_c1', 'pack_mode_var', 'ctol_var', 'clab_var', 'vprobe_var', 'vgrid_var',
+                                'vtype_var', 'vcolor_var'],
                           s=['show_h', 'show_cell', 'show_q', 'q_count', 'wire_labels', 'wire_radius',
-                             'centroid_radius', 'pack_range', 'pack_mode', 'contact_tol', 'contact_labels']),
+                             'centroid_radius', 'pack_range', 'pack_mode', 'contact_tol', 'contact_labels',
+                             'contact_mode', 'contact_max', 'contact_h', 'contact_style', 'contact_width',
+                             'contact_color', 'void_probe', 'void_grid', 'void_type', 'void_color']),
         'Labels': dict(vars=['lab_on', 'lab_which', 'lab_font', 'lab_size', 'lab_bold', 'lab_italic', 'lab_color',
                              'lab_halo', 'lab_elem', 'lab_suffix'],
                        s=['labels_on', 'label_which', 'label_font', 'label_size', 'label_bold', 'label_italic',
@@ -551,7 +559,7 @@ class OrtepApp(SettingsMixin, ctk.CTk):
     def reset_tab(self, name):
         saved = (self.cfg.get('tab_defaults') or {}).get(name)
         if saved:
-            menu = tk.Menu(self, tearoff=0)
+            menu = self._menu()
             menu.add_command(label='My saved defaults', command=lambda: self._reset_to(name, saved))
             menu.add_command(label='Program defaults', command=lambda: self._reset_to(name, None))
             menu.add_separator()
@@ -874,6 +882,7 @@ class OrtepApp(SettingsMixin, ctk.CTk):
 
         self._section(t, 'Centroids & bonds')
         self._button_row(t, [('Centroid  C', self.add_centroid), ('Bond…  Ctrl+B', self.bond_dialog)])
+        self._button_row(t, [('Detect Cp rings', self.detect_cp), ('Show hidden Cg', self.show_centroids)])
         self._button_row(t, [('Delete bond  Del', self.delete_selected_bond),
                              ('Restore bonds', self.restore_bonds)])
         self.edit_lbl = self._note(t, 'Select ring atoms and press C for a centroid. Click a bond and press '
@@ -908,10 +917,26 @@ class OrtepApp(SettingsMixin, ctk.CTk):
         self._entry(t, 'Contact: d < vdW sum +', self.ctol_var, self._read_contact_tol, width=60)
         self.clab_var = tk.BooleanVar(value=self.s.contact_labels)
         self._switch(t, 'Distances on contact lines', self.clab_var, self.on_contact_labels)
+        self._button(t, 'Contact lines…  (between selected atoms, style, colour)', self.contacts_dialog)
         self._note(t, 'Select atoms first. Grow adds the atoms bonded across symmetry (polymers: one step '
                       'per click). Complete adds whole molecules. Short contacts adds the neighbouring '
                       'molecules closer than the vdW sum and draws dashed lines with the distance. '
                       'Double click = whole molecule; right click for more.')
+
+        self._section(t, 'Voids')
+        self.vprobe_var = tk.StringVar(value=f'{self.s.void_probe:g}')
+        self._entry(t, 'Probe radius (Å)', self.vprobe_var, lambda: None, width=60)
+        self.vgrid_var = tk.StringVar(value=f'{self.s.void_grid:g}')
+        self._entry(t, 'Grid spacing (Å)', self.vgrid_var, lambda: None, width=60)
+        self.vtype_var = tk.StringVar(value=self.s.void_type)
+        self._option(t, 'Show', self.vtype_var, ['Contact surface', 'Solvent accessible'], self.on_void_options)
+        self.vcolor_var = tk.StringVar(value='Gold')
+        self._option(t, 'Colour', self.vcolor_var, list(VOID_COLORS), self.on_void_options)
+        self._button_row(t, [('Calculate voids', self.calc_voids), ('Copy result', self.copy_voids)])
+        self.voids_var = tk.BooleanVar(value=False)
+        self._switch(t, 'Show voids', self.voids_var, self.on_void_options)
+        self.void_lbl = self._note(t, 'Voids: not calculated. Excluded atoms (e.g. solvent) are left out, '
+                                      'so you can see the space the solvent fills.')
 
         self._section(t, 'Structure info')
         self.info = ctk.CTkTextbox(t, height=200, wrap='word', font=ctk.CTkFont(family='Courier', size=12))
@@ -981,6 +1006,14 @@ class OrtepApp(SettingsMixin, ctk.CTk):
         ctk.CTkButton(t, text='Show only selected atoms’ labels', command=self.only_selected_labels
                       ).pack(fill='x', padx=6, pady=3)
         ctk.CTkButton(t, text='Restore all labels', command=self.restore_labels).pack(fill='x', padx=6, pady=3)
+        self._section(t, 'Custom labels')
+        ctk.CTkLabel(t, text='Rename a label (e.g. Cα, Cβ, Cγ): select the atom and press the button, or right '
+                             'click its label in the picture. Greek letters from the palette or typed as '
+                             '\\alpha, \\beta …', anchor='w', wraplength=290, justify='left'
+                     ).pack(fill='x', padx=6)
+        ctk.CTkButton(t, text='Edit label of the selected atom…', command=self.edit_selected_label
+                      ).pack(fill='x', padx=6, pady=3)
+        ctk.CTkButton(t, text='Reset all custom labels', command=self.reset_custom_labels).pack(fill='x', padx=6, pady=3)
         self._section(t, 'Label positions')
         ctk.CTkLabel(t, text='Ctrl + drag a label in the picture to move it.', anchor='w', wraplength=290,
                      justify='left').pack(fill='x', padx=6)
@@ -1032,6 +1065,7 @@ class OrtepApp(SettingsMixin, ctk.CTk):
                    for i in range(self.model.n) if self.model.generated[i]}
             s.hidden_labels = {ren.get(n, n) for n in s.hidden_labels}
             s.label_offsets = {ren.get(n, n): v for n, v in s.label_offsets.items()}
+            s.custom_labels = {ren.get(n, n): v for n, v in s.custom_labels.items()}
         s.sym_suffix = new_suffix
         self.update_si()
         self.redraw_overlay()
@@ -2101,7 +2135,10 @@ class OrtepApp(SettingsMixin, ctk.CTk):
         ('Click atoms', 'Select (2-4: distance / angle / torsion)'),
         ('Double click', 'Select the whole molecule / fragment'),
         ('H add (Structure tab)', 'Click atoms to show their H atoms while hydrogens are off'),
-        ('Right click a selection', 'Grow bonds +1, complete molecules, short contacts, show only …'), ('Ctrl + drag label', 'Move a label'),
+        ('Right click a selection', 'Grow bonds +1, complete molecules, short contacts, show only …'),
+        ('Right click a centroid', 'Hide it (bonds stay), delete it, detect Cp rings'),
+        ('Right click a label', 'Edit its text (Greek letters: Cα, Cβ …), hide it, reset its position'),
+        ('Drag a file onto the window', 'Open a .cif / .res / .ins file'), ('Ctrl + drag label', 'Move a label'),
     ]
 
     def _bind_hotkeys(self):
@@ -2289,8 +2326,10 @@ class OrtepApp(SettingsMixin, ctk.CTk):
         self._read_contact_tol()
         m = self.model
         inc_h = bool(self.s.show_h or self.s.shown_h)
+        inc_h = inc_h or self.s.contact_h
         cons = short_contacts(self.struct, m, list(self.selection), self.s.contact_tol, include_h=inc_h,
-                              fragment_of=self._fragment_of)
+                              fragment_of=self._fragment_of,
+                              max_d=self.s.contact_max if self.s.contact_mode == 'distance' else None)
         if not cons:
             self.toast(f'No contacts shorter than the vdW sum + {self.s.contact_tol:g} Å from the selected atoms')
             return
@@ -2312,7 +2351,7 @@ class OrtepApp(SettingsMixin, ctk.CTk):
                 continue
             a, b = keys_i[i], atom_key(m, k)
             bk = (a, b) if a <= b else (b, a)
-            self.s.custom_bonds[bk] = dict(style='Dashed', width='Thin', contact=True, dist=True)
+            self.s.custom_bonds[bk] = self._contact_style()
             n_lines += 1
         self._edits_changed(f'{n_lines} short contact(s); {len(add)} atom(s) added'
                             + ('  (polymer: neighbouring chains cut)' if trunc else ''))
@@ -2438,6 +2477,236 @@ class OrtepApp(SettingsMixin, ctk.CTk):
             lb.insert('end', f'{state} {n:>3}. {_hill(counts):<26} {len(f):>4} atoms'
                              + (f'  solvent: {name}' if name else '') + ('  (symm.)' if gen else ''))
 
+    # ------------------------------------------------------------------ contact lines (customisable)
+    def _contact_style(self):
+        s = self.s
+        return dict(style=s.contact_style, width=s.contact_width, color=s.contact_color, contact=True,
+                    dist=bool(s.contact_labels))
+
+    def contacts_between_selected(self):
+        """Lines between selected atoms that are closer than the contact criterion (no symmetry search,
+        no new atoms). Bonded atoms and 1,3-neighbours are skipped."""
+        m = self.model
+        if m is None or len(self.selection) < 2:
+            self.toast('Select at least two atoms (Shift + drag, double click …) first')
+            return
+        from .elements import vdw_radius
+        s = self.s
+        sel = [i for i in self.selection if not is_centroid(m, i) and (s.contact_h or not m.is_h()[i])]
+        nb = {i: set() for i in range(m.n)}
+        for a, b in m.bonds:
+            st = (getattr(m, 'bond_style', {}) or {}).get((min(int(a), int(b)), max(int(a), int(b))), {})
+            if st.get('contact'):
+                continue
+            nb[int(a)].add(int(b))
+            nb[int(b)].add(int(a))
+        n_new = 0
+        for x in range(len(sel)):
+            for y in range(x + 1, len(sel)):
+                i, j = sel[x], sel[y]
+                if j in nb[i] or nb[i] & nb[j]:
+                    continue
+                d = float(np.linalg.norm(m.cart[i] - m.cart[j]))
+                lim = s.contact_max if s.contact_mode == 'distance' else \
+                    vdw_radius(m.elements[i]) + vdw_radius(m.elements[j]) + s.contact_tol
+                if d <= lim:
+                    self.s.custom_bonds[bond_key(m, i, j)] = self._contact_style()
+                    n_new += 1
+        if not n_new:
+            crit = (f'< {s.contact_max:g} Å' if s.contact_mode == 'distance'
+                    else f'< vdW sum + {s.contact_tol:g} Å')
+            self.toast(f'No contacts {crit} between the selected atoms')
+            return
+        self._edits_changed(f'{n_new} contact line(s) between the selected atoms')
+
+    def restyle_contacts(self):
+        n = 0
+        for k, v in list(self.s.custom_bonds.items()):
+            if v.get('contact'):
+                self.s.custom_bonds[k] = self._contact_style()
+                n += 1
+        if n:
+            self._edits_changed(f'{n} contact line(s) restyled')
+        else:
+            self.toast('No contact lines yet')
+
+    def remove_contacts(self):
+        n = sum(1 for v in self.s.custom_bonds.values() if v.get('contact'))
+        self.s.custom_bonds = {k: v for k, v in self.s.custom_bonds.items() if not v.get('contact')}
+        self._edits_changed(f'{n} contact line(s) removed', 'warn')
+
+    def contacts_dialog(self):
+        s = self.s
+        w = self._dialog('Contact lines', '470x620')
+        ctk.CTkLabel(w, text='Contact lines', font=ctk.CTkFont(size=17, weight='bold'), anchor='w'
+                     ).pack(fill='x', padx=14, pady=(12, 2))
+        ctk.CTkLabel(w, text='Select atoms in the picture, set the criterion and the look, then choose what '
+                             'to draw.', anchor='w', justify='left', wraplength=440).pack(fill='x', padx=14)
+        mode = tk.StringVar(value='Distance' if s.contact_mode == 'distance' else 'vdW sum')
+        tol = tk.StringVar(value=f'{s.contact_tol:g}')
+        dmax = tk.StringVar(value=f'{s.contact_max:g}')
+        inc_h = tk.BooleanVar(value=s.contact_h)
+        style = tk.StringVar(value={'Solid': 'Sticks'}.get(s.contact_style, s.contact_style))
+        width = tk.StringVar(value=s.contact_width)
+        inv = {v: k for k, v in CONTACT_COLORS.items()}
+        color = tk.StringVar(value=inv.get(s.contact_color, 'Custom…'))
+        labels = tk.BooleanVar(value=s.contact_labels)
+        box = ctk.CTkFrame(w)
+        box.pack(fill='x', padx=14, pady=8)
+        ctk.CTkLabel(box, text='Criterion', font=ctk.CTkFont(weight='bold')).grid(row=0, column=0, sticky='w',
+                                                                                 padx=8, pady=(6, 2))
+        ctk.CTkSegmentedButton(box, values=['vdW sum', 'Distance'], variable=mode).grid(row=0, column=1,
+                                                                                       columnspan=2, sticky='w')
+        ctk.CTkLabel(box, text='d < sum of vdW radii +').grid(row=1, column=0, sticky='w', padx=8)
+        ctk.CTkEntry(box, textvariable=tol, width=60).grid(row=1, column=1, sticky='w', pady=2)
+        ctk.CTkLabel(box, text='Å').grid(row=1, column=2, sticky='w')
+        ctk.CTkLabel(box, text='or d <').grid(row=2, column=0, sticky='w', padx=8)
+        ctk.CTkEntry(box, textvariable=dmax, width=60).grid(row=2, column=1, sticky='w', pady=2)
+        ctk.CTkLabel(box, text='Å').grid(row=2, column=2, sticky='w')
+        ctk.CTkCheckBox(box, text='Include H atoms (hydrogen bonds)', variable=inc_h).grid(
+            row=3, column=0, columnspan=3, sticky='w', padx=8, pady=(4, 8))
+        look = ctk.CTkFrame(w)
+        look.pack(fill='x', padx=14, pady=4)
+        ctk.CTkLabel(look, text='Look', font=ctk.CTkFont(weight='bold')).pack(anchor='w', padx=8, pady=(6, 2))
+        ctk.CTkSegmentedButton(look, values=['Sticks', 'Dashed', 'Dotted'], variable=style).pack(fill='x', padx=8,
+                                                                                               pady=2)
+        ctk.CTkSegmentedButton(look, values=list(BOND_WIDTHS), variable=width).pack(fill='x', padx=8, pady=2)
+        crow = ctk.CTkFrame(look, fg_color='transparent')
+        crow.pack(fill='x', padx=8, pady=2)
+        ctk.CTkLabel(crow, text='Colour').pack(side='left')
+        custom = {'hex': s.contact_color}
+
+        def pick_color(v):
+            if v == 'Custom…':
+                from tkinter import colorchooser
+                c = colorchooser.askcolor(color=custom['hex'], parent=w)[1]
+                if c:
+                    custom['hex'] = c
+        ctk.CTkOptionMenu(crow, variable=color, values=list(CONTACT_COLORS) + ['Custom…'], command=pick_color
+                          ).pack(side='left', padx=8)
+        ctk.CTkCheckBox(look, text='Write the distance on each line', variable=labels).pack(anchor='w', padx=8,
+                                                                                          pady=(2, 8))
+
+        def store():
+            try:
+                s.contact_tol = float(tol.get().replace(',', '.'))
+                s.contact_max = float(dmax.get().replace(',', '.'))
+            except ValueError:
+                self.toast('Type numbers for the criterion', 'warn')
+                return False
+            s.contact_mode = 'distance' if mode.get() == 'Distance' else 'vdW'
+            s.contact_h = bool(inc_h.get())
+            s.contact_style = 'Solid' if style.get() == 'Sticks' else style.get()
+            s.contact_width = width.get()
+            s.contact_color = CONTACT_COLORS.get(color.get(), custom['hex'])
+            s.contact_labels = bool(labels.get())
+            self.ctol_var.set(f'{s.contact_tol:g}')
+            self.clab_var.set(s.contact_labels)
+            return True
+        acts = ctk.CTkFrame(w, fg_color='transparent')
+        acts.pack(fill='x', padx=14, pady=(8, 4))
+        for text, fn in (('Between the selected atoms', self.contacts_between_selected),
+                         ('From the selected atoms to neighbouring molecules', self.contacts_selected),
+                         ('Restyle all contact lines', self.restyle_contacts)):
+            ctk.CTkButton(acts, text=text, command=lambda f=fn: store() and f()).pack(fill='x', pady=2)
+        ctk.CTkButton(acts, text='Remove all contact lines', fg_color='#a32020', command=self.remove_contacts
+                      ).pack(fill='x', pady=2)
+        ctk.CTkButton(w, text='Close', fg_color='gray50', command=w.destroy).pack(pady=(4, 12))
+
+    # ------------------------------------------------------------------ voids
+    def _void_params(self):
+        try:
+            p = float(self.vprobe_var.get().replace(',', '.'))
+            g = float(self.vgrid_var.get().replace(',', '.'))
+            if not (0.0 <= p <= 5.0 and 0.05 <= g <= 1.5):
+                raise ValueError
+        except ValueError:
+            self.toast('Voids: probe radius 0–5 Å and grid spacing 0.05–1.5 Å', 'warn')
+            return None
+        self.s.void_probe, self.s.void_grid = p, g
+        return p, g
+
+    def calc_voids(self):
+        if self.struct is None:
+            self.toast('Open a structure first')
+            return
+        par = self._void_params()
+        if par is None:
+            return
+        from .voids import compute_voids
+        probe, grid = par
+        excl = set(self.s.excluded)
+        struct = self.struct
+
+        def job(rep, cancel):
+            return compute_voids(struct, probe, grid, excluded=excl, progress=rep, cancel=cancel)
+        self._run_job('Calculating voids', job, on_done=self._voids_done, what='Void calculation')
+
+    def _voids_done(self, res):
+        self._voids = res
+        self._void_meshes = {}
+        self.s.voids_on = True
+        self.voids_var.set(True)
+        if not self.cell_var.get():
+            self.cell_var.set(True)              # voids are shown in one unit cell
+            self.on_setting()
+        self.status.configure(text='Voids calculated')
+        self._update_void_label()
+        self.on_void_options()
+
+    def _update_void_label(self):
+        r = getattr(self, '_voids', None)
+        if not r:
+            return
+        txt = (f'Voids (probe {r["probe"]:g} Å, grid {r["grid"]:g} Å): contact surface {r["contact"]:.1f} Å³ '
+               f'({r["percent_contact"]:.1f} % of the cell, {r["cell"]:.0f} Å³); solvent accessible '
+               f'{r["accessible"]:.1f} Å³ ({r["percent_accessible"]:.1f} %).')
+        if self.s.excluded:
+            txt += f' {len(self.s.excluded)} excluded atom label(s) left out.'
+        self.void_lbl.configure(text=txt)
+
+    def _void_mesh(self, kind, lite=False):
+        r = getattr(self, '_voids', None)
+        if not r:
+            return None
+        key = (kind, lite)
+        if key not in self._void_meshes:
+            from .voids import surface_mesh
+            mask = r['masks'][kind]
+            if lite:
+                f = max(1, int(np.ceil(r['grid'] and 0.6 / r['grid'])))   # ~0.6 Å grid for 2D drawing
+                if f > 1:
+                    mask = mask[::f, ::f, ::f]
+            self._void_meshes[key] = surface_mesh(mask, self.struct.cell.A)
+        return self._void_meshes[key]
+
+    def _attach_voids(self):
+        m = self.model
+        if m is None:
+            return
+        on = bool(self.s.voids_on and getattr(self, '_voids', None))
+        m.void_mesh = self._void_mesh(self.s.void_type) if on else None
+        m.void_mesh_lite = self._void_mesh(self.s.void_type, lite=True) if on else None
+
+    def on_void_options(self):
+        self.s.voids_on = bool(self.voids_var.get())
+        self.s.void_type = self.vtype_var.get()
+        self.s.void_color = VOID_COLORS.get(self.vcolor_var.get(), self.s.void_color)
+        if self.s.voids_on and not getattr(self, '_voids', None):
+            self.toast('Press "Calculate voids" first')
+            self.voids_var.set(False)
+            self.s.voids_on = False
+        self._attach_voids()
+        if self.gl is not None:
+            self.gl.dirty = True
+        self.request_redraw()
+
+    def copy_voids(self):
+        txt = self.void_lbl.cget('text')
+        self.clipboard_clear()
+        self.clipboard_append(txt)
+        self.toast('Void result copied to the clipboard', 'ok')
+
     def label_key(self):
         """L: no atoms selected -> all labels off (or back on); atoms selected -> label only those."""
         if self.model is None:
@@ -2479,27 +2748,122 @@ class OrtepApp(SettingsMixin, ctk.CTk):
         self.toast('Labels ' + ('on' if self.lab_on.get() else 'off'))
 
     # ------------------------------------------------------------------ label dragging
-    def _pick_label(self, x, y):
+    def _pick_label(self, x, y, atoms=True):
         view = self._active_view()
         pos = getattr(view, 'label_positions', [])
+        texts = getattr(view, 'label_text', {}) or {}
         if not pos:
             return None
         W, H = self._canvas_px()
         fh = self.s.label_size * self.screen_dpi() / 72.0 * (2 * self.scale / H)     # font height in A
         best, bd = None, 1e9
         for name, lx, ly in pos:
-            w = 0.62 * len(name) * fh
+            w = 0.62 * len(texts.get(name, name)) * fh
             if lx - 0.3 * fh <= x <= lx + w + 0.3 * fh and ly - 0.3 * fh <= y <= ly + 1.2 * fh:
                 d = (x - (lx + w / 2)) ** 2 + (y - (ly + 0.5 * fh)) ** 2
                 if d < bd:
                     best, bd = name, d
-        if best is None:                      # Ctrl+click on an atom: move its label
+        if best is None and atoms:            # Ctrl+click on an atom: move its label
             i = view.pick(x, y)
             if i is not None:
                 name = display_name(self.model, i, self.s)
                 if any(n == name for n, _, _ in pos):
                     best = name
         return best
+
+    # ------------------------------------------------------------------ custom labels (Greek letters)
+    def edit_selected_label(self):
+        if self.model is None or not self.selection:
+            self.toast('Select the atom first (click it), or right click its label')
+            return
+        self.edit_label(display_name(self.model, self.selection[0], self.s))
+
+    def reset_custom_labels(self):
+        if not self.s.custom_labels:
+            self.toast('No custom labels')
+            return
+        self.s.custom_labels = {}
+        self.redraw_overlay()
+        self.toast('Custom labels reset to the atom names')
+
+    def edit_label(self, name):
+        """Dialog: new text for the label of atom `name`, with a Greek-letter palette."""
+        from .canvas_view import GREEK, greekify
+        s = self.s
+        w = self._dialog(f'Label of {name}', '470x430')
+        ctk.CTkLabel(w, text=f'Label of {name}', font=ctk.CTkFont(size=17, weight='bold'), anchor='w'
+                     ).pack(fill='x', padx=14, pady=(12, 2))
+        ctk.CTkLabel(w, text='Type the new label. Click a letter to insert it, or type \\alpha, \\beta, '
+                             '\\Delta … (converted when you apply). The SI caption keeps the file names.',
+                     anchor='w', justify='left', wraplength=440).pack(fill='x', padx=14)
+        var = tk.StringVar(value=s.custom_labels.get(name, name))
+        ent = ctk.CTkEntry(w, textvariable=var, font=ctk.CTkFont(size=18))
+        ent.pack(fill='x', padx=14, pady=8)
+        prev = ctk.CTkLabel(w, text='', font=ctk.CTkFont(size=18))
+        prev.pack(padx=14)
+
+        def update_prev(*_):
+            prev.configure(text='Preview:  ' + greekify(var.get()))
+        var.trace_add('write', update_prev)
+        update_prev()
+
+        def insert(ch):
+            ent.insert('insert', ch)
+            ent.focus_set()
+        pal = ctk.CTkFrame(w)
+        pal.pack(fill='x', padx=14, pady=6)
+        letters = list(GREEK.values()) + ['Γ', 'Δ', 'Θ', 'Λ', 'Ξ', 'Π', 'Σ', 'Φ', 'Ψ', 'Ω', '′', '″', '*']
+        for k, ch in enumerate(letters):
+            ctk.CTkButton(pal, text=ch, width=30, height=28, font=ctk.CTkFont(size=15),
+                          command=lambda c=ch: insert(c)).grid(row=k // 12, column=k % 12, padx=1, pady=1)
+
+        def apply(*_):
+            txt = greekify(var.get().strip())
+            if not txt or txt == name:
+                s.custom_labels.pop(name, None)
+            else:
+                s.custom_labels[name] = txt
+            s.hidden_labels.discard(name)
+            if not s.labels_on:                       # labels were off: show just this one
+                s.hidden_labels = {display_name(self.model, i, s) for i in range(self.model.n)} - {name}
+                self.lab_on.set(True)
+                self.on_labels()
+            w.destroy()
+            self.redraw_overlay()
+            self.toast(f'{name} → {s.custom_labels.get(name, name)}', 'ok')
+
+        def reset():
+            var.set(name)
+        row = ctk.CTkFrame(w, fg_color='transparent')
+        row.pack(fill='x', padx=14, pady=(8, 12), side='bottom')
+        ctk.CTkButton(row, text='Apply', command=apply).pack(side='left', expand=True, fill='x', padx=2)
+        ctk.CTkButton(row, text=f'Back to {name}', fg_color='gray45', command=reset
+                      ).pack(side='left', expand=True, fill='x', padx=2)
+        ctk.CTkButton(row, text='Cancel', fg_color='gray50', command=w.destroy
+                      ).pack(side='left', expand=True, fill='x', padx=2)
+        ent.bind('<Return>', apply)
+        w.bind('<Escape>', lambda e: w.destroy())
+        w.after(120, lambda: (ent.focus_set(), ent.select_range(0, 'end')))
+
+    def _label_menu(self, name):
+        s = self.s
+        menu = self._menu()
+        menu.add_command(label=f'Label {s.custom_labels.get(name, name)}', state='disabled')
+        menu.add_separator()
+        menu.add_command(label='Edit label…  (Greek letters)', command=lambda: self.edit_label(name))
+        if name in s.custom_labels:
+            menu.add_command(label=f'Back to {name}', command=lambda: (s.custom_labels.pop(name, None),
+                                                                      self.redraw_overlay()))
+        menu.add_command(label='Hide this label', command=lambda: (s.hidden_labels.add(name), self.redraw_overlay()))
+        if name in s.label_offsets:
+            menu.add_command(label='Reset its position', command=lambda: (s.label_offsets.pop(name, None),
+                                                                         self.redraw_overlay()))
+        menu.add_command(label='(Ctrl + drag moves a label)', state='disabled')
+        x, y = self.winfo_pointerxy()
+        try:
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
 
     def reset_label_positions(self):
         self.s.label_offsets = {}
@@ -2912,6 +3276,7 @@ class OrtepApp(SettingsMixin, ctk.CTk):
 
     def _remove_centroids(self, names):
         self.s.centroids = [c for c in self.s.centroids if c['name'] not in names]
+        self.s.hidden_centroids = set(self.s.hidden_centroids) - set(names)
         keys = {f'{n}|' for n in names}
         self.s.custom_bonds = {k: v for k, v in self.s.custom_bonds.items() if not (set(k) & keys)}
         self._edits_changed('Removed ' + ', '.join(sorted(names)))
@@ -2973,6 +3338,7 @@ class OrtepApp(SettingsMixin, ctk.CTk):
 
     def clear_edits(self):
         self.s.centroids = []
+        self.s.hidden_centroids = set()
         self.s.custom_bonds = {}
         self.s.deleted_bonds = set()
         self._edits_changed('Centroids and bond edits removed')
@@ -3135,15 +3501,23 @@ class OrtepApp(SettingsMixin, ctk.CTk):
         hidden / moved labels and per-atom colors (they are keyed by atom label)."""
         self.s.hidden_labels = set()
         self.s.label_offsets = {}
+        self.s.custom_labels = {}
         self.s.excluded = set()
         self.s.hidden_keys = set()
         self.s.shown_h = set()
         self.s.extra_sites = []
+        self._voids = None
+        self._void_meshes = {}
+        if hasattr(self, 'voids_var'):
+            self.voids_var.set(False)
+            self.s.voids_on = False
+            self.void_lbl.configure(text='Voids: not calculated.')
         if getattr(self, '_hadd_mode', False):
             self.toggle_hadd_mode()
         self._exclude_hist = []
         self.s.wire = set()
         self.s.centroids = []
+        self.s.hidden_centroids = set()
         self.s.custom_bonds = {}
         self.s.deleted_bonds = set()
         self.styles.clear_atom_overrides()
@@ -3198,6 +3572,7 @@ class OrtepApp(SettingsMixin, ctk.CTk):
         self._set_sel_bond(None)
         if reset or self.model.n == 0:
             self.reset_view(redraw=False)
+        self._attach_voids()
         self._refresh_targets()
         self.update_info()
         self.on_setting()
@@ -3492,14 +3867,124 @@ class OrtepApp(SettingsMixin, ctk.CTk):
                 return fr
         return [i]
 
+    def _menu(self):
+        """Pop-up menu with a readable font that follows the display scaling (plain Tk menus are tiny
+        on high-DPI screens)."""
+        try:
+            scale = ctk.ScalingTracker.get_widget_scaling(self)
+        except Exception:  # noqa: BLE001
+            scale = 1.0
+        px = int(round(15 * max(scale, 1.0)))
+        family = 'Segoe UI' if sys.platform == 'win32' else 'DejaVu Sans'
+        return tk.Menu(self, tearoff=0, font=(family, -px), activeborderwidth=max(1, int(scale * 2)),
+                       borderwidth=1)
+
+    # ---- centroids: hide / show, Cp detection
+    def hide_centroid(self, name):
+        self.s.hidden_centroids = set(self.s.hidden_centroids) | {name}
+        self._after_centroid_view(f'{name} hidden (its bonds stay)  –  right click → Show hidden centroids')
+
+    def show_centroids(self):
+        if not self.s.hidden_centroids:
+            self.toast('No hidden centroids')
+            return
+        self.s.hidden_centroids = set()
+        self._after_centroid_view('Centroids shown again')
+
+    def _after_centroid_view(self, msg):
+        if self.gl is not None:
+            self.gl.dirty = True
+        self.request_redraw()
+        self.toast(msg)
+
+    def detect_cp(self):
+        """Add a centroid to every metal-bound five-membered carbon ring (Cp, Cp*, substituted Cp …)."""
+        from .edits import find_cp_rings
+        m = self.model
+        if m is None:
+            return
+        rings = find_cp_rings(m)
+        have = {frozenset(c['members']) for c in self.s.centroids}
+        used = {c['name'] for c in self.s.centroids}
+        added = []
+        for ring, metal in rings:
+            members = [atom_key(m, i) for i in ring]
+            if frozenset(members) in have:
+                continue
+            k = 1
+            while f'Cg{k}' in used:
+                k += 1
+            name = f'Cg{k}'
+            used.add(name)
+            have.add(frozenset(members))
+            self.s.centroids.append(dict(name=name, members=members))
+            added.append(f'{name} ({self._name(ring[0])}… on {self._name(metal)})')
+        if not rings:
+            self.toast('No metal-bound five-membered carbon rings (Cp) found')
+            return
+        if not added:
+            self.toast('Every Cp ring already has a centroid')
+            return
+        self._edits_changed(f'{len(added)} Cp centroid(s): ' + ', '.join(added)
+                            + '  –  Ctrl+B (metal first, then Cg) to bond them')
+
+    # ---- drag and drop of structure files
+    def _setup_drop(self):
+        try:
+            from tkinterdnd2 import DND_FILES, TkinterDnD
+            TkinterDnD._require(self)
+        except Exception:  # noqa: BLE001 - optional: without tkdnd files are opened with Ctrl+O
+            self._dnd = False
+            return
+        self._dnd = True
+        targets = [self.canvas.get_tk_widget(), self.tabs, self.status, self.bottom]
+        if self.gl is not None:
+            targets.append(self.gl)
+        for w in targets:
+            try:
+                w.drop_target_register(DND_FILES)
+                w.dnd_bind('<<Drop>>', self._on_drop)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _on_drop(self, event):
+        try:
+            paths = list(self.tk.splitlist(event.data))
+        except tk.TclError:
+            paths = [event.data]
+        ok = [p for p in paths if p.lower().endswith(('.cif', '.res', '.ins'))]
+        if not ok:
+            self.toast('Drop a .cif, .res or .ins file to open it', 'warn')
+            return event.action
+        self.after(10, lambda: self.open_file(ok[0]))
+        if len(ok) > 1:
+            self.toast(f'Opened the first of {len(ok)} files')
+        return event.action
+
     def _context_menu(self, ev):
         m = self.model
         view = self._active_view()
+        if ev.xdata is not None and m is not None and self.s.labels_on:
+            lname = self._pick_label(ev.xdata, ev.ydata, atoms=False)
+            if lname:
+                self._label_menu(lname)
+                return
         i = view.pick(ev.xdata, ev.ydata) if ev.xdata is not None else None
+        if ev.xdata is not None and m is not None and len(getattr(view, 'anchor_xy', [])) == m.n:
+            # centroids are small and often sit in front of / behind ring atoms: prefer them
+            best, bd = None, 1e9
+            for k in range(m.n):
+                if m.elements[k] != 'Cg':
+                    continue
+                d = math.hypot(view.anchor_xy[k, 0] - ev.xdata, view.anchor_xy[k, 1] - ev.ydata)
+                if d <= max(float(view.anchor_r[k]), 0.1) + 0.08 and d < bd:
+                    best, bd = k, d
+            if best is not None:
+                i = best
         if i is None and ev.xdata is not None:
             pair = self._pick_bond(ev.xdata, ev.ydata)
             i = pair[0] if pair else None
-        menu = tk.Menu(self, tearoff=0)
+        menu = self._menu()
         if self.selection:
             ns = len(self.selection)
             menu.add_command(label=f'Selection: {ns} atom(s)', state='disabled')
@@ -3511,12 +3996,33 @@ class OrtepApp(SettingsMixin, ctk.CTk):
             menu.add_command(label='Grow: atoms bonded across symmetry (+1 step)', command=self.grow_selected)
             menu.add_command(label='Complete the molecules', command=self.complete_selected)
             menu.add_command(label='Short contacts of the selected atoms', command=self.contacts_selected)
+            if ns >= 2:
+                menu.add_command(label='Contact lines between the selected atoms', command=self.contacts_between_selected)
+            menu.add_command(label='Contact lines (style, criterion)…', command=self.contacts_dialog)
             menu.add_command(label='Show only the selected molecules', command=self.show_only_selected_molecules)
             menu.add_command(label='Show only the selected atoms', command=self.show_only_selected)
             menu.add_command(label='Hide the selected atoms', command=lambda: self.hide_atoms(list(self.selection),
                                                                                              'selection'))
             menu.add_command(label='Invert the selection', command=self.invert_selection)
             menu.add_separator()
+        if i is not None and is_centroid(m, i):
+            cg = m.labels[i]
+            mem = next((c['members'] for c in self.s.centroids if c['name'] == cg), [])
+            names = ', '.join(k.split('|')[0] for k in mem[:6]) + (' …' if len(mem) > 6 else '')
+            menu.add_command(label=f'{cg}  –  centroid of {names}', state='disabled')
+            menu.add_separator()
+            menu.add_command(label=f'Hide {cg} (keep its bonds)', command=lambda: self.hide_centroid(cg))
+            menu.add_command(label=f'Delete {cg} and its bonds', command=lambda: self._remove_centroids({cg}))
+            menu.add_separator()
+            menu.add_command(label='Detect Cp rings → add centroids', command=self.detect_cp)
+            if self.s.hidden_centroids:
+                menu.add_command(label='Show hidden centroids', command=self.show_centroids)
+            x, y = self.winfo_pointerxy()
+            try:
+                menu.tk_popup(x, y)
+            finally:
+                menu.grab_release()
+            return
         if i is not None:
             fr = self._fragment_of(i)
             vis = view.visible if len(view.visible) == m.n else np.ones(m.n, bool)
@@ -3535,6 +4041,7 @@ class OrtepApp(SettingsMixin, ctk.CTk):
             menu.add_command(label=f'Hide this {"solvent molecule" if solvent else "molecule"} ({len(fr)} atoms)',
                              command=lambda: self.hide_atoms(fr, 'solvent molecule' if solvent else 'molecule'))
             menu.add_command(label=f'Hide atom {self._name(i)}', command=lambda: self.hide_atoms([i], 'atom'))
+            menu.add_command(label=f'Edit label of {self._name(i)}…', command=lambda: self.edit_label(self._name(i)))
             if not self.s.show_h and self._attached_h([i]):
                 menu.add_command(label=f'Show / hide the H atoms on {self._name(i)}',
                                  command=lambda: self.add_h_of([i], toggle=True))
@@ -3548,6 +4055,11 @@ class OrtepApp(SettingsMixin, ctk.CTk):
         if getattr(self, '_pivot', None) is not None:
             menu.add_separator()
             menu.add_command(label='Rotate around the molecule center again', command=self.reset_rotation_center)
+        if m is not None and any(m.elements[k] not in ('C', 'H', 'D', 'N', 'O', 'Cg') for k in range(m.n)):
+            menu.add_separator()
+            menu.add_command(label='Detect Cp rings → add centroids', command=self.detect_cp)
+        if self.s.hidden_centroids:
+            menu.add_command(label='Show hidden centroids', command=self.show_centroids)
         if self.s.hidden_keys or self.s.excluded:
             if i is not None:
                 menu.add_separator()

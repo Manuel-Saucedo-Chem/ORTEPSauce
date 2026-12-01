@@ -89,3 +89,67 @@ def dash_segments(p0, p1, style, r):
         n = max(2, int(round(L / step)) + 1)
         return [('dot', p0 + u * (L * k / (n - 1))) for k in range(n)]
     return [('cyl', p0, p1)]
+
+
+def find_cp_rings(model, metal_cut=2.75):
+    """Five-membered all-carbon rings bonded to a metal (Cp, Cp*, substituted Cp, the C5 ring of indenyl
+    …). Returns [(ring atom indices, metal index)], each ring once. A ring counts as coordinated when
+    at least 3 of its carbons are bonded to the same metal, or its centre lies within metal_cut Å of a
+    metal (long lanthanide / actinide contacts that the bond search may miss)."""
+    from .styles import NONMETALS
+    n = model.n
+    el = model.elements
+    adj = {i: set() for i in range(n) if el[i] == 'C'}
+    metal_nb = {}
+    for a, b in model.bonds:
+        a, b = int(a), int(b)
+        if el[a] == 'C' and el[b] == 'C':
+            adj[a].add(b)
+            adj[b].add(a)
+        for c_, m_ in ((a, b), (b, a)):
+            if el[c_] == 'C' and el[m_] not in NONMETALS:
+                metal_nb.setdefault(c_, set()).add(m_)
+    metals = [i for i in range(n) if el[i] not in NONMETALS and el[i] != CENTROID]
+    rings = set()
+    for s in adj:
+        # paths s-a-b-c-d-s with all atoms > s (s is the smallest index, each ring found once per direction)
+        for a in adj[s]:
+            if a <= s:
+                continue
+            for b in adj[a]:
+                if b <= s or b == a:
+                    continue
+                for c in adj[b]:
+                    if c <= s or c in (a, b):
+                        continue
+                    for d in adj[c]:
+                        if d <= s or d in (a, b, c) or s not in adj[d]:
+                            continue
+                        rings.add(frozenset((s, a, b, c, d)))
+    out = []
+    for ring in rings:
+        ids = sorted(ring)
+        cen = model.cart[ids].mean(axis=0)
+        counts = {}
+        for i in ids:
+            for m_ in metal_nb.get(i, ()):
+                counts[m_] = counts.get(m_, 0) + 1
+        best = max(counts, key=counts.get) if counts else None
+        if best is None or counts[best] < 3:
+            best = None
+            for m_ in metals:
+                if np.linalg.norm(model.cart[m_] - cen) < metal_cut:
+                    best = m_
+                    break
+        if best is None:
+            continue
+        # order the ring atoms around the ring (nicer member lists)
+        order = [ids[0]]
+        while len(order) < 5:
+            nxt = [j for j in adj[order[-1]] if j in ring and j not in order]
+            if not nxt:
+                break
+            order.append(min(nxt))
+        out.append((order if len(order) == 5 else ids, best))
+    out.sort(key=lambda r: (r[1], min(r[0])))
+    return out

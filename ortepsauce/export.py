@@ -95,6 +95,8 @@ def export_image(path, model, struct, R, center, scale, pan, settings, styles,
         extent = (pan[0] - scale * aspect, pan[0] + scale * aspect, pan[1] - scale, pan[1] + scale)
         ax.set_facecolor('none' if transparent else settings.background)
         view.show_raster(model, scene, rgba, None, extent, settings, styles=styles)
+        from .canvas_view import draw_voids
+        draw_voids(ax, model, R, center, settings)
     progress(0.9, 'Writing file …')
     kw = {}
     low = path.lower()
@@ -298,7 +300,7 @@ def export_pov(path, model, struct, R, center, scale, pan, settings, styles, asp
         view.styles = styles
         view.anchor_xy, view.anchor_r, view.visible = scene.anchor_xy, scene.anchor_r, scene.visible
         view._overlay(model, settings, (), [], None)
-        labels = view.label_positions
+        labels = [(view.label_text.get(n, n), x, y) for n, x, y in view.label_positions]
     write_pov(path, scene, settings, scale, aspect, pan=pan, labels=labels,
               image_height_in=image_height_in, title=struct.title, shadows=shadows, reflections=reflections)
     base = os.path.splitext(path)[0]

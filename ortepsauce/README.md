@@ -1,4 +1,4 @@
-# ORTEPSauce 1.0.1
+# ORTEPSauce 1.0.2
 
 ORTEP-style viewer for small-molecule crystal structures from **.cif**, **.ins** and **.res** files,
 with POV-Ray-style shaded rendering, high-resolution image export, POV-Ray scene export, rotating
@@ -11,7 +11,7 @@ DOI: [10.5281/zenodo.24170231](https://doi.org/10.5281/zenodo.24170231)
 (also under the **❝ Citation** button in the program)
 
 ## Run (Windows cmd)
-    cd /d C:\Users\manue\Downloads\ORTEPSauce_V1.0.1
+    cd /d C:\Users\manue\Downloads\ORTEPSauce_V1.0.2
     py -m pip install -r ortepsauce\requirements.txt
     py -m ortepsauce                       :: GUI
     py -m ortepsauce structure.cif         :: GUI with a file
@@ -24,7 +24,7 @@ ORTEPSauce is plain Python, so the same code runs on Linux and macOS (the .exe i
 Python 3.9+ with Tk is needed (Ubuntu/Debian: `sudo apt install python3-tk`; macOS: the python.org
 installer includes Tk).
 
-    cd ~/Downloads/ORTEPSauce_V1.0.1
+    cd ~/Downloads/ORTEPSauce_V1.0.2
     python3 -m venv .venv && source .venv/bin/activate      # optional
     python3 -m pip install -r ortepsauce/requirements.txt
     python3 -m ortepsauce                                    # GUI
@@ -36,7 +36,7 @@ If OpenGL is not available the software renderer is used automatically
 ## Make a stand-alone .exe (Windows)
 In the extracted folder (next to the `ortepsauce` folder) double-click **build_exe.bat**, or in cmd:
 
-    cd /d C:\Users\manue\Downloads\ORTEPSauce_V1.0.1
+    cd /d C:\Users\manue\Downloads\ORTEPSauce_V1.0.2
     build_exe.bat
 
 Result: `dist\ORTEPSauce\ORTEPSauce.exe`. Keep the whole `dist\ORTEPSauce` folder together.
@@ -174,7 +174,25 @@ press **+ major part** or **+ minor part**. ORTEPSauce guesses the endings from 
 empty the PART numbers are used (PART 1 = major). Hydrogen atoms follow the PART of their part.
 
 ## Changelog
+**ORTEPSauce 1.0.2**
+* Drag a .cif / .res / .ins file onto the window to open it.
+* Custom labels: right click a label (or Labels tab → Edit label of the selected atom) to change its
+  text, with a Greek palette or \\alpha, \\beta … (e.g. C2 → Cα); the SI caption keeps the file names.
+* Voids (Structure tab): contact-surface and solvent-accessible void volume in the unit cell (probe
+  1.2 Å by default, as in Mercury / PLATON), shown as a surface; excluded atoms (solvent) are left out.
+  Checked against exact volumes of a single atom in cubic and monoclinic cells (within 0.3 %).
+* Contact lines: between the selected atoms or to neighbouring molecules, criterion vdW sum + x or
+  d < x Å, H atoms optional, drawn as sticks / dashed / dotted, any width and colour, with distances.
+* Right click a centroid: hide it (its bonds stay), delete it; Detect Cp rings adds a centroid to every
+  metal-bound five-membered carbon ring (Cp, Cp*, substituted Cp).
+* Right-click menus use a readable font size on high-DPI screens.
+* Element-coloured labels of pale elements (Pr, Nd, Ce, Y …) keep the element's colour, darkened just
+  enough to read, instead of turning black.
+
 **ORTEPSauce 1.0.1** (first update after the v1.0.0 release; development builds 1.1–1.6)
+* Update check works on fresh Windows PCs: certificates are verified by Windows itself (truststore),
+  with the certifi bundle as a backup; if GitHub's API is unavailable (e.g. the hourly limit on a shared
+  network) the release page is used instead; the message now says why a check failed.
 * **❝ Citation** button and a tutorial page on how to cite ORTEPSauce.
 * References checked against the publishers' records: %V_bur now cites Poater et al. 2008 (the paper
   SambVca asks users to cite), SambVca 2009 and 2.1, Bondi; τ₄′ cites the 2015 and 2018 papers.

@@ -8,6 +8,7 @@ import numpy as np
 from .edits import BOND_WIDTHS, dash_segments
 from .elements import covalent_radius, vdw_radius
 from .renderer import probability_scale
+from .styles import color_rgb
 
 
 class Scene:
@@ -89,6 +90,9 @@ def build_scene(model, R, center, settings, styles, cell=None):
         mi, ent = atom_mats[i]
         if model.elements[i] == 'Cg':
             r = float(getattr(s, 'centroid_radius', 0.09))
+            if model.labels[i] in (getattr(s, 'hidden_centroids', None) or ()):
+                sc.anchor_r[i] = 0.0            # hidden: no sphere, bonds to it are still drawn
+                continue
             sc.prims.append(dict(type='ellipsoid', c=c, V=np.eye(3), a=np.full(3, r), style='PlainEllipse',
                                  mat=mi, band=band_m, cut=cut_m, oid=i))
             sc.anchor_r[i] = r
@@ -155,7 +159,8 @@ def build_scene(model, R, center, settings, styles, cell=None):
                 continue
             p0, p1 = X[i], X[j]
             bst = bstyle.get((min(i, j), max(i, j)))
-            if bst and (bst.get('style', 'Solid') != 'Solid' or bst.get('width', 'Normal') != 'Normal'):
+            if bst and (bst.get('style', 'Solid') != 'Solid' or bst.get('width', 'Normal') != 'Normal'
+                        or bst.get('color')):
                 xh = is_h[i] or is_h[j]
                 base = wr if (wire[i] or wire[j]) else (s.hbond_radius if xh else s.bond_radius)
                 if style == 'Rods':
@@ -164,6 +169,10 @@ def build_scene(model, R, center, settings, styles, cell=None):
                     base = s.stick_radius
                 r = base * BOND_WIDTHS.get(bst.get('width', 'Normal'), 1.0)
                 m_ = hbond_m if xh else bond_m
+                if bst.get('color'):
+                    base_mat = dict(styles.material(styles.get('Bonds')))
+                    base_mat['color'] = tuple(color_rgb(bst['color']))
+                    m_ = sc.mat(('bondcol', bst['color']), base_mat)
                 for piece in dash_segments(p0, p1, bst.get('style', 'Solid'), r):
                     if piece[0] == 'cyl':
                         sc.prims.append(dict(type='cylinder', p0=piece[1], p1=piece[2], r=r, mat=m_, oid=-1))

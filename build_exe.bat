@@ -20,6 +20,8 @@ py -m PyInstaller --noconfirm --clean --windowed ^
   --collect-submodules OpenGL ^
   --collect-submodules pyopengltk ^
   --hidden-import PIL._tkinter_finder ^
+  --hidden-import truststore --hidden-import certifi --collect-data certifi ^
+  --collect-all tkinterdnd2 ^
   --add-data "ortepsauce\icon.ico;ortepsauce" ^
   --add-data "ortepsauce\icon.png;ortepsauce" ^
   --hidden-import matplotlib.backends.backend_pdf ^

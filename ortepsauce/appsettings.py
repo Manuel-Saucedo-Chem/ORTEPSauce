@@ -103,8 +103,9 @@ class SettingsMixin:
         res = box.get('res')
         if res is None:
             if manual:
-                self.toast('Could not reach the update server. The latest version is always on\n'
-                           + DOWNLOAD_PAGE, 'warn', ms=6000)
+                from .updates import describe_error
+                self.toast('Could not check for updates – ' + describe_error(box.get('err'))
+                           + '.\nThe latest version is always on ' + DOWNLOAD_PAGE, 'warn', ms=8000)
             return
         if not res['newer']:
             if manual:
@@ -383,8 +384,10 @@ class SettingsMixin:
             res = box.get('res')
             try:
                 if res is None:
-                    self._upd_lbl.configure(text='Could not reach GitHub or the web page. Check the internet '
-                                                 'connection, or download from the web page.')
+                    from .updates import describe_error
+                    self._upd_lbl.configure(text='Could not check for updates – '
+                                                 + describe_error(box.get('err')) + '.\nYou can always download '
+                                                 'the newest version from the release page.')
                 elif res['newer']:
                     self._upd_lbl.configure(text=f'ORTEPSauce {res["latest"]} is available (from {res["source"]}).')
                     self._upd_install_btn.configure(state='normal', fg_color='#1f7a4d')

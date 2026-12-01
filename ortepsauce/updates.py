@@ -85,15 +85,68 @@ def _open(url, accept='application/json'):
     if not _host_ok(url):
         raise UpdateError(f'Refusing to download from {url}')
     req = urllib.request.Request(url, headers={'User-Agent': f'ORTEPSauce/{__version__}', 'Accept': accept})
-    try:
-        ctx = ssl.create_default_context()
-    except Exception:  # noqa: BLE001
-        ctx = None
-    r = urllib.request.urlopen(req, timeout=TIMEOUT, context=ctx)
+    r, err = None, None
+    for ctx in _ssl_contexts():
+        try:
+            r = urllib.request.urlopen(req, timeout=TIMEOUT, context=ctx)
+            break
+        except Exception as e:  # noqa: BLE001
+            err = e
+            if not _is_cert_error(e):
+                raise                         # only certificate problems are worth another trust store
+    if r is None:
+        raise err
     if not _host_ok(r.geturl()):
         r.close()
         raise UpdateError(f'Redirected to an unexpected host: {r.geturl()}')
     return r
+
+
+def _ssl_contexts():
+    """Trust stores to try, in order: the operating system's own verification (truststore – like a
+    browser or curl, it also fetches missing root certificates on a fresh Windows PC), Python's default
+    store, and the certifi bundle shipped with the program."""
+    try:
+        import truststore
+        yield truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        yield ssl.create_default_context()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import certifi
+        yield ssl.create_default_context(cafile=certifi.where())
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _is_cert_error(e):
+    r = getattr(e, 'reason', e)
+    return isinstance(r, ssl.SSLCertVerificationError) or 'CERTIFICATE_VERIFY_FAILED' in str(r)
+
+
+def describe_error(e):
+    """Short reason a check failed, for the user."""
+    import socket
+    import urllib.error
+    if isinstance(e, UpdateError):
+        return str(e)
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code == 403 and str(e.headers.get('X-RateLimit-Remaining', '')) == '0':
+            return 'GitHub limit of 60 checks per hour reached on this network – try again later'
+        if e.code == 404:
+            return 'not found (404)'
+        return f'HTTP error {e.code}'
+    if _is_cert_error(e):
+        return 'certificate could not be verified (security software or an old Windows root store?)'
+    r = getattr(e, 'reason', e)
+    if isinstance(r, (socket.timeout, TimeoutError)) or 'timed out' in str(r):
+        return 'connection timed out'
+    if isinstance(r, socket.gaierror) or 'getaddrinfo' in str(r):
+        return 'no internet connection (name lookup failed)'
+    return f'{type(r).__name__}: {r}'[:160]
 
 
 def _get_json(url):
@@ -137,17 +190,47 @@ def _from_json():
                 assets=assets, source='web page')
 
 
+def _from_release_page():
+    """Without the API (no hourly limit): github.com/<repo>/releases/latest redirects to the newest tag;
+    the zips have fixed names (make_release.py). SHA-256 then comes from the web-page file if present."""
+    with _open(f'https://github.com/{GITHUB_REPO}/releases/latest', accept='text/html') as r:
+        final = r.geturl()
+    m = re.search(r'/releases/tag/([^/?#]+)$', final)
+    if not m:
+        raise UpdateError('no release found on GitHub')
+    tag = urllib.parse.unquote(m.group(1))
+    v = short_version(tag)
+    base = f'https://github.com/{GITHUB_REPO}/releases/download/{tag}/'
+    assets = {'windows': (base + f'ORTEPSauce_V{v}_Windows.zip', None, None),
+              'source': (base + f'ORTEPSauce_V{v}.zip', None, None)}
+    return dict(latest=v, tag=tag, url=final, notes='', assets=assets, source='GitHub release page')
+
+
 def check_for_update():
-    """dict(latest, url, notes, newer, assets{kind: (url, sha256|None, size|None)}) or raise."""
-    err = None
-    for fn in (_from_github, _from_json):
+    """dict(latest, url, notes, newer, assets{kind: (url, sha256|None, size|None)}) or raise an
+    UpdateError that says why every source failed."""
+    errors = []
+    found = {}
+    for name, fn in (('GitHub', _from_github), ('web page', _from_json), ('GitHub release page', _from_release_page)):
         try:
-            res = fn()
-            res['newer'] = is_newer(res['tag'])
-            return res
+            found[name] = fn()
+            break
         except Exception as e:  # noqa: BLE001
-            err = e
-    raise err or UpdateError('no version information found')
+            errors.append(f'{name}: {describe_error(e)}')
+    if not found:
+        raise UpdateError('; '.join(errors))
+    res = next(iter(found.values()))
+    if res['source'] == 'GitHub release page':      # borrow fingerprints from the web-page file if it matches
+        try:
+            j = _from_json()
+            if j['latest'] == res['latest']:
+                res['assets'] = {k: (u, j['assets'].get(k, (None, None, None))[1], s)
+                                 for k, (u, _, s) in res['assets'].items()}
+        except Exception:  # noqa: BLE001
+            pass
+    res['newer'] = is_newer(res['tag'])
+    res['errors'] = errors
+    return res
 
 
 # ---------------------------------------------------------------------------------------- install

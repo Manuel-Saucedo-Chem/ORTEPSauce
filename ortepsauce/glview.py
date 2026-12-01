@@ -20,7 +20,7 @@ except Exception as _e:  # noqa: BLE001
     OpenGLFrame = object
     GL_IMPORT_ERROR = str(_e)
 
-from .canvas_view import atom_label_visible, display_name, label_runs
+from .canvas_view import atom_label_visible, display_name, label_runs, label_text
 from .raster import light_vectors
 from .scene import build_scene
 from .styles import color_rgb, hex_to_rgb
@@ -104,7 +104,8 @@ class GLMolView(OpenGLFrame):
         cyls = [p for p in sc.prims if p['type'] == 'cylinder']
         surfs = [p for p in sc.prims if p['type'] == 'surface']
         self.n_m = 0
-        if surfs and self.prog_m is not None:
+        vmesh = getattr(model, 'void_mesh', None) if getattr(s, 'voids_on', False) else None
+        if (surfs or vmesh is not None) and self.prog_m is not None:
             level = 4 if len(surfs) <= 150 else 3            # 2562 / 642 vertices per atom
             verts, idx, off = [], [], 0
             for p in surfs:
@@ -112,6 +113,18 @@ class GLMolView(OpenGLFrame):
                 verts.append(np.concatenate([P, N, np.full((len(P), 1), p['mat'])], 1))
                 idx.append(F + off)
                 off += len(P)
+            if vmesh is not None and len(vmesh[2]):
+                from .styles import color_rgb
+                vm = sc.mat(('voids', s.void_color), dict(
+                    color=tuple(color_rgb(s.void_color)), pattern=None, name=None,
+                    finish=dict(ambient=0.25, diffuse=0.75, brilliance=1, specular=0.25, roughness=0.05,
+                                phong=0, phong_size=40, reflection=0, metallic=False, crand=0)))
+                P, N, F = vmesh
+                P = P - app.center                     # scene coordinates are centred like the atoms
+                verts.append(np.concatenate([P, N, np.full((len(P), 1), vm)], 1))
+                idx.append(F + off)
+                off += len(P)
+        if (surfs or vmesh is not None) and self.prog_m is not None and verts:
             vdata = np.ascontiguousarray(np.concatenate(verts), np.float32)
             idata = np.ascontiguousarray(np.concatenate(idx).ravel(), np.uint32)
             GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo_m)
@@ -417,6 +430,7 @@ class GLMolView(OpenGLFrame):
         GL.glColor4f(1, 1, 1, 1)
         px_per_A = H / (2 * scale)
         self.label_positions = []
+        self.label_text = {}
         if s.labels_on:
             fc = color_rgb(s.label_color)
             bg = hex_to_rgb(s.background)
@@ -431,8 +445,10 @@ class GLMolView(OpenGLFrame):
                 dx, dy = s.label_offsets.get(name, (0.0, 0.0))
                 ax_, ay_ = self.anchor_xy[i, 0] + off + dx, self.anchor_xy[i, 1] + off + dy
                 self.label_positions.append((name, ax_, ay_))
+                text = label_text(s, name)
+                self.label_text[name] = text
                 x, y = self._to_px(ax_, ay_, W, H, scale, pan)
-                runs = label_runs(m, i, s, app.styles, name)
+                runs = label_runs(m, i, s, app.styles, text)
                 txt = runs[0][0] if len(runs) == 1 and tuple(runs[0][1]) == tuple(fc) else \
                     tuple((t, tuple(c)) for t, c in runs)
                 self._draw_text(txt, x, y, s.label_size * (0.8 if is_h[i] else 1.0), fc, s.label_bold,

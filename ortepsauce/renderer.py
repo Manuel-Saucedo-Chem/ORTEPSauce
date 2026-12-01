@@ -135,6 +135,9 @@ class OrtepRenderer:
                 continue
             if model.elements[i] == 'Cg':
                 r = getattr(s, 'centroid_radius', 0.09)
+                if model.labels[i] in (getattr(s, 'hidden_centroids', None) or ()):
+                    sphere_r[i] = radii_screen[i] = 0.0     # hidden: bonds end at the ring centre
+                    continue
                 sphere_r[i] = radii_screen[i] = r
                 items.append((c[2], 0, _P(c[:2] + r * circle, closed=True), face, edge, s.line_width * 0.6, '-'))
                 continue
@@ -241,9 +244,12 @@ class OrtepRenderer:
                 metal = (model.elements[i] not in NONMETALS) or (model.elements[j] not in NONMETALS)
                 br *= 0.42 if metal else 0.75
             bst = (getattr(model, 'bond_style', {}) or {}).get((min(i, j), max(i, j)))
-            if bst and (bst.get('style', 'Solid') != 'Solid' or bst.get('width', 'Normal') != 'Normal'):
+            if bst and (bst.get('style', 'Solid') != 'Solid' or bst.get('width', 'Normal') != 'Normal'
+                        or bst.get('color')):
                 br *= BOND_WIDTHS.get(bst.get('width', 'Normal'), 1.0)
                 col = _BLACK if classic else (bond_rgba[1] if xh else bond_rgba[0])
+                if bst.get('color'):
+                    col = to_rgba(bst['color'])
                 for piece in dash_segments(pa, pb, bst.get('style', 'Solid'), br):
                     if piece[0] == 'cyl':
                         self._bond_poly(items, piece[1], piece[2], br, col, zspan)

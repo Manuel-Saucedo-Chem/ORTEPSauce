@@ -135,7 +135,7 @@ def model_index_by_site(struct, model):
             for k in range(model.n) if int(model.asym_index[k]) >= 0}
 
 
-def short_contacts(struct, model, idx, contact_tol=0.0, include_h=False, fragment_of=None):
+def short_contacts(struct, model, idx, contact_tol=0.0, include_h=False, fragment_of=None, max_d=None):
     """Intermolecular contacts of the model atoms idx shorter than the sum of the van der Waals radii
     + contact_tol. Returns [(i, site, j_model_or_None, distance)]: j_model is the atom index when the
     partner is already shown, else None (site is then the partner's site)."""
@@ -152,10 +152,11 @@ def short_contacts(struct, model, idx, contact_tol=0.0, include_h=False, fragmen
             continue
         ri = vdw_radius(model.elements[i])
         same = set(fragment_of(i)) if fragment_of else set()
-        for j, g, sh, f, d in _images_near(struct, fr[i], ri + 2.4 + contact_tol, kind='contact'):
+        reach = max_d if max_d else ri + 2.4 + contact_tol
+        for j, g, sh, f, d in _images_near(struct, fr[i], reach, kind='contact'):
             if el[j] in ('H', 'D') and not include_h:
                 continue
-            if d > ri + vdw_radius(el[j]) + contact_tol:
+            if (d > max_d) if max_d else (d > ri + vdw_radius(el[j]) + contact_tol):
                 continue
             cut = covalent_radius(model.elements[i]) + covalent_radius(el[j]) + 0.45
             if d < cut:

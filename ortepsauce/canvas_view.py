@@ -50,12 +50,67 @@ def label_runs(model, i, settings, styles, name):
     if not name[:len(el)].lower() == el.lower():
         return [(name, fc)]
     col = tuple(styles.material(styles.atom_entry(model.labels[i], el))['color'])
-    if 0.3 * col[0] + 0.59 * col[1] + 0.11 * col[2] > 0.85:      # white H etc. would vanish
+    lum = 0.3 * col[0] + 0.59 * col[1] + 0.11 * col[2]
+    sat = max(col) - min(col)
+    if lum > 0.85 and sat < 0.08:            # white / very light grey (H …) would vanish: label colour
         col = fc
+    elif lum > 0.72:                         # pale colours (Pr, Nd, Ce, Y …): same hue, dark enough to read
+        f = 0.72 / lum
+        col = tuple(c * f for c in col)
     runs = [(name[:len(el)], col)]
     if name[len(el):]:
         runs.append((name[len(el):], fc))
     return runs
+
+
+def draw_voids(ax, model, R, center, settings, max_tris=60000):
+    """Void surface as shaded, depth-sorted triangles (software view and saved images). Returns the
+    artist (or None). Uses model.void_mesh_lite (a lighter mesh) when there is one."""
+    mesh = getattr(model, 'void_mesh_lite', None) or getattr(model, 'void_mesh', None)
+    if not getattr(settings, 'voids_on', False) or mesh is None:
+        return None
+    V, N, F = mesh
+    if len(F) == 0:
+        return None
+    from matplotlib.collections import PolyCollection
+    F = F[:max_tris]
+    X = (V - center) @ np.asarray(R).T
+    Nr = N @ np.asarray(R).T
+    tri = X[F]                                   # (k, 3, 3)
+    order = np.argsort(tri[:, :, 2].mean(1))     # back to front
+    tri = tri[order]
+    nz = np.abs(Nr[F[order]].mean(1)[:, 2])
+    base = np.array(color_rgb(getattr(settings, 'void_color', '#f0b400')))
+    shade = (0.35 + 0.65 * nz)[:, None]
+    cols = np.concatenate([np.clip(base[None, :] * shade, 0, 1), np.full((len(tri), 1), 0.92)], 1)
+    pc = PolyCollection(tri[:, :, :2], facecolors=cols, edgecolors=cols, linewidths=0.25, zorder=8,
+                        antialiased=True)
+    ax.add_collection(pc, autolim=False)
+    return pc
+
+
+GREEK = {'alpha': 'α', 'beta': 'β', 'gamma': 'γ', 'delta': 'δ', 'epsilon': 'ε', 'zeta': 'ζ', 'eta': 'η',
+         'theta': 'θ', 'iota': 'ι', 'kappa': 'κ', 'lambda': 'λ', 'mu': 'μ', 'nu': 'ν', 'xi': 'ξ', 'omicron': 'ο',
+         'pi': 'π', 'rho': 'ρ', 'sigma': 'σ', 'tau': 'τ', 'upsilon': 'υ', 'phi': 'φ', 'chi': 'χ', 'psi': 'ψ',
+         'omega': 'ω'}
+
+
+def greekify(text):
+    """'C\\alpha' -> 'Cα', '\\Delta' -> 'Δ' (LaTeX-style names for Greek letters)."""
+    import re
+
+    def sub(m):
+        w = m.group(1)
+        g = GREEK.get(w.lower())
+        if g is None:
+            return m.group(0)
+        return g.upper() if w[0].isupper() else g
+    return re.sub(r'\\([A-Za-z]+)', sub, text)
+
+
+def label_text(settings, name):
+    """Text drawn for the atom whose display name is `name` (a custom label when the user set one)."""
+    return (getattr(settings, 'custom_labels', None) or {}).get(name, name)
 
 
 def display_name(model, i, settings):
@@ -200,6 +255,9 @@ class SceneView:
 
         ax.set_xlim(x0, x1)
         ax.set_ylim(y0, y1)
+        vc = draw_voids(ax, model, R, center, s)
+        if vc is not None:
+            self.artists.append(vc)
         if fast:                                    # while dragging: no labels (they return on release)
             import copy as _copy
             s = _copy.copy(s)
@@ -238,6 +296,7 @@ class SceneView:
         self._last_overlay = (q_xy, cell_P)
         ax = self.ax
         self.label_positions = []
+        self.label_text = {}
         is_h = model.is_h()
         if s.labels_on:
             fc = color_rgb(s.label_color)
@@ -261,7 +320,9 @@ class SceneView:
                 off = 0.7 * self.anchor_r[i] + s.label_offset
                 dx, dy = s.label_offsets.get(name, (0.0, 0.0))
                 x, y = self.anchor_xy[i, 0] + off + dx, self.anchor_xy[i, 1] + off + dy
-                runs = label_runs(model, i, s, self.styles, name)
+                text = label_text(s, name)
+                self.label_text[name] = text
+                runs = label_runs(model, i, s, self.styles, text)
                 ent = self._pool.get(i)
                 if ent is not None and ent[0] != runs:
                     for a in ent[1]:
